@@ -1,0 +1,81 @@
+apply plugin: "java"
+
+sourceSets.main.java.srcDirs = ["src"]
+
+repositories{
+    mavenCentral()
+
+    ivy{
+        url = 'https://github.com/'
+        patternLayout{ artifact '/[organisation]/[module]/releases/download/[revision]/dependencies.jar' }
+        metadataSources{ artifact() }
+    }
+
+    ivy{
+        url = 'https://github.com/'
+        patternLayout{ artifact '/[organisation]/[module]/releases/[revision]/download/dependencies.jar' }
+        metadataSources{ artifact() }
+    }
+
+    ivy{
+        url = 'https://github.com/'
+        patternLayout{ artifact '/[organisation]/[module]/releases/download/master/[revision].jar' }
+        metadataSources{ artifact() }
+    }
+}
+
+java{
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+ext{
+    mindustryVersion = "v159"
+}
+
+dependencies{
+    compileOnly mindustryVersion == "be"
+        ? "Anuken:MindustryBuilds:latest"
+        : "Anuken:Mindustry:$mindustryVersion"
+
+    // bundled into the plugin jar so the -javaagent premain can load it
+    implementation "org.javassist:javassist:3.30.2-GA"
+}
+
+jar{
+    archiveFileName = "${project.name}.jar"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    // fat-jar runtime deps (javassist)
+    from({
+        configurations.runtimeClasspath.collect{ it.isDirectory() ? it : zipTree(it) }
+    }){
+        exclude "module-info.class"
+        exclude "META-INF/versions/**/module-info.class"
+        exclude "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA"
+    }
+
+    from(rootDir){
+        include "plugin.json"
+    }
+
+    manifest{
+        attributes(
+            "Premain-Class": "zombiemode.agent.TeamPatcher",
+            "Can-Redefine-Classes": "true",
+            "Can-Retransform-Classes": "true"
+        )
+    }
+}
+
+task printPackets{
+    doLast{
+        def coreJar = configurations.compileClasspath.find{ it.name.contains("core") }
+        println "Core jar: " + coreJar
+        if(coreJar){
+            def zip = new java.util.zip.ZipFile(coreJar)
+            zip.entries().findAll{ it.name.startsWith("mindustry/net/Packets\$") }.each{ println it.name }
+            zip.entries().findAll{ it.name.startsWith("mindustry/gen/Call") }.each{ println it.name }
+        }
+    }
+}

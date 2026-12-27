@@ -1,0 +1,15 @@
+fix crux drops being impossible to pick up sometimes
+
+LONG TIME
+
+do balancing
+
+fix chunk streamer deleting processor code and turret ammo for clients and unban logic, also resynchronise all visible containers every 5 seconds
+
+localise plugin
+
+server side optimisations to deal with a 2000x2000 map better
+
+Stop playerunitsystem from preventing you from entering crux units
+
+

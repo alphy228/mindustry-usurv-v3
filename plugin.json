@@ -1,0 +1,9 @@
+{
+  "name": "zombiemode",
+  "author": "alphy",
+  "main": "zombiemode.ZombiePlugin",
+  "description": "A custom open-world survival multiplayer gamemode.",
+  "version": "0.2",
+  "minGameVersion": "159",
+  "hidden": true
+}

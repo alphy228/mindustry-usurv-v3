@@ -1,0 +1,7 @@
+# 1. Blindfold GitIngest to everything at the root level
+/*
+
+# 2. Open its eyes only for your chosen trio
+!/src/
+!/deploy.sh
+!/TODO.txt
