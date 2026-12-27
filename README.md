@@ -1,3 +1,3 @@
-zombie battleroyale mindustry unitpvp mode
+mindustry unitpve survival mode
 
-95% complete and no longer developed
+version 3 0% complete
