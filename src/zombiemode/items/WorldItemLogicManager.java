@@ -437,9 +437,8 @@ public final class WorldItemLogicManager {
             float depth = mountLayerOffset(entry.localForwardWorld) * 0.02f;
             sb.append("op add mountLayer baseLayer ").append(Float.toString(offset - 0.15f + depth)).append("\n");
         } else {
-            // Keep existing weapon depth and bullet-plane clamp unless explicitly overridden.
-            sb.append("op min mountBase baseLayer 99\n");
-            sb.append("op add mountLayer mountBase ").append(Float.toString(mountLayerOffset(entry.localForwardWorld))).append("\n");
+            // Follow baseLayer without clamping to 99 so boosting/flying units (layer 115) keep weapons above the hull.
+            sb.append("op add mountLayer baseLayer ").append(Float.toString(mountLayerOffset(entry.localForwardWorld))).append("\n");
         }
     }
 
