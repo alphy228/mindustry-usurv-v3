@@ -1,9 +1,9 @@
 {
-  "name": "zombiemode",
+  "name": "usurvv3",
   "author": "alphy",
-  "main": "zombiemode.ZombiePlugin",
-  "description": "A custom open-world survival multiplayer gamemode.",
-  "version": "0.2",
+  "main": "usurvv3.USurvV3Plugin",
+  "description": "We are so back?!?!?!?!?!?!? now fully ai slop code!?!?!?!!?!!??!??!!",
+  "version": "0.0.1",
   "minGameVersion": "160",
   "hidden": true
 }

@@ -21,7 +21,7 @@ import mindustry.world.blocks.payloads.Payload;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.modules.ItemModule;
 
-import zombiemode.ZombiePlugin;
+import zombiemode.USurvV3Plugin;
 
 import static mindustry.Vars.*;
 
@@ -134,7 +134,7 @@ public class BuildSystem{
         //vanilla economy rules. with no server cores and finite resources, vanilla
         //BuilderComp disables itself ((core == null && !infinite) -> return), which
         //is exactly what lets the driver below take over. debug mode keeps freebuild.
-        state.rules.infiniteResources = Core.settings.getBool(ZombiePlugin.debugKey, false);
+        state.rules.infiniteResources = Core.settings.getBool(USurvV3Plugin.debugKey, false);
         state.rules.buildSpeedMultiplier = 1f;
         state.rules.canGameOver = false;
         Call.setRules(state.rules);

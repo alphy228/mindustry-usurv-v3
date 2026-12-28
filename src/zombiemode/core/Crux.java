@@ -13,7 +13,7 @@ import mindustry.gen.*;
 import mindustry.type.*;
 import mindustry.world.*;
 
-import zombiemode.ZombiePlugin;
+import zombiemode.USurvV3Plugin;
 import zombiemode.ai.CruxAIController;
 
 public class Crux{
@@ -81,7 +81,7 @@ public class Crux{
                 maintainPopulation();
             }
 
-            if(Core.settings.getBool(ZombiePlugin.debugKey, false) &&
+            if(Core.settings.getBool(USurvV3Plugin.debugKey, false) &&
                timer.get(1, debugInterval * 60f)){
                 drawDebugLabels();
             }

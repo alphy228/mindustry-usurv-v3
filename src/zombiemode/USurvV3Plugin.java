@@ -33,7 +33,7 @@ import static mindustry.Vars.*;
 
 import java.lang.reflect.Field;
 
-public class ZombiePlugin extends Plugin{
+public class USurvV3Plugin extends Plugin{
 
     public static final String debugKey = "zombiemode-debug";
 
