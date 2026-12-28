@@ -9,6 +9,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import mindustry.ctype.ContentType;
 import mindustry.game.EventType.DataPatchLoadEvent;
+import mindustry.mod.data.BundleAsset;
 import mindustry.mod.data.ContentAsset;
 import mindustry.mod.data.ImageAsset;
 import mindustry.mod.data.PatchAsset;
@@ -30,12 +31,14 @@ public final class AssetPatchLoader {
     private final Fi assetsDir;
     private final Fi patchesDir;
     private final Fi contentDir;
+    private final Fi bundlesDir;
     private boolean fallbackHookRegistered = false;
 
     public AssetPatchLoader(Fi dataDir) {
         this.assetsDir = dataDir.child("assets");
         this.patchesDir = assetsDir.child("patches");
         this.contentDir = assetsDir.child("content");
+        this.bundlesDir = assetsDir.child("bundles");
     }
 
     public static boolean isHiddenUnit(UnitType unit) {
@@ -62,6 +65,25 @@ public final class AssetPatchLoader {
                 out.add(asset);
             });
         }
+        out.sort();
+        return out;
+    }
+
+    private Seq<BundleAsset> readBundleAssets() {
+        Seq<BundleAsset> out = new Seq<>();
+        if (!bundlesDir.exists()) return out;
+
+        bundlesDir.walk(file -> {
+            if (!"properties".equalsIgnoreCase(file.extension())) return;
+            try {
+                BundleAsset asset = new BundleAsset();
+                String rel = file.path().substring(bundlesDir.path().length() + 1);
+                asset.readOverride(SERVER_ASSET_PREFIX + "bundles/" + rel, file);
+                out.add(asset);
+            } catch (Exception error) {
+                Log.err("[ZombiePlugin] Could not register bundle " + file.path(), error);
+            }
+        });
         out.sort();
         return out;
     }
@@ -117,6 +139,9 @@ public final class AssetPatchLoader {
             }
             for (ContentAsset content : readContentAssets()) {
                 if (paths.add(content.path)) event.assets.add(content);
+            }
+            for (BundleAsset bundle : readBundleAssets()) {
+                if (paths.add(bundle.path)) event.assets.add(bundle);
             }
 
             Fi spritesDir = assetsDir.child("sprites");
