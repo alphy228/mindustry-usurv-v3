@@ -190,9 +190,9 @@ public class ZombiePlugin extends Plugin{
     @Override
     public void registerServerCommands(CommandHandler handler){
 
-        // *** STATIC call — no instance needed at registration time ***
+        // *** STATIC calls — no instance needed at registration time ***
         StormSystem.registerServerCommands(handler);
-        if(itemShopSystem != null) itemShopSystem.registerServerCommands(handler);
+        ItemShopSystem.registerServerCommandsStatic(handler);
 
         handler.register("langreload", "Re-scan the locale folder.", args -> Lang.reload());
 
@@ -273,7 +273,7 @@ public class ZombiePlugin extends Plugin{
     public void registerClientCommands(CommandHandler handler){
         playerUnits.registerCommands(handler);
         teams.registerCommands(handler);
-        if(inventoryMenu != null) inventoryMenu.registerCommands(handler);
+        InventoryMenu.registerCommandsStatic(handler);
 
         handler.<Player>register("reply", "<text...>", "A simple ping command that echoes a player's text.", (args, player) -> {
             player.sendMessage("You said: [accent] " + args[0]);

@@ -58,9 +58,33 @@ public class ChunkStreamer{
      * The streamer must never send anything that would overwrite them. */
     public static final IntSet clientOnlyTiles = new IntSet();
 
+    static boolean isWorldProcessor(Tile t){
+        return t != null && t.block() == Blocks.worldProcessor;
+    }
+
+    static boolean isWorldProcessor(Building b){
+        return b != null && b.block == Blocks.worldProcessor;
+    }
+
     /** Called after a player receives a fresh (censored) world via /sync, so other systems
      * can re-send their client-only state (e.g. BuildSystem re-placing the fake core). */
     public static @Nullable Cons<Player> worldResent;
+
+    /** Additional listeners invoked after a player receives a fresh (censored) world. */
+    private static final Seq<Cons<Player>> worldResentListeners = new Seq<>();
+
+    public static void addWorldResentListener(Cons<Player> listener){
+        if(listener != null && !worldResentListeners.contains(listener, true)){
+            worldResentListeners.add(listener);
+        }
+    }
+
+    private static void notifyWorldResent(Player player){
+        if(worldResent != null) worldResent.get(player);
+        for(int i = 0; i < worldResentListeners.size; i++){
+            worldResentListeners.get(i).get(player);
+        }
+    }
 
     /** FT carrier unit id -> exact owning client connection.
      * Using NetConnection instead of UUID prevents two live test clients with the same UUID
@@ -184,7 +208,7 @@ public class ChunkStreamer{
                     }
 
                     //client-only state (fake cores etc.) was wiped by the world resend
-                    if(worldResent != null) worldResent.get(p);
+                    notifyWorldResent(p);
                 }
             });
         });
@@ -272,7 +296,7 @@ public class ChunkStreamer{
 
     public static void resendBuilding(Building b){
         if(instance == null || b == null || b.tile == null || world.tiles == null) return;
-        if(clientOnlyTiles.contains(b.tile.pos())) return;
+        if(clientOnlyTiles.contains(b.tile.pos()) || isWorldProcessor(b)) return;
 
         int id = chunkId(b.tile.x / chunk, b.tile.y / chunk);
         boolean ftStation = isFastTravelStation(b.block);
@@ -350,7 +374,7 @@ public class ChunkStreamer{
 
     void concealTileFromHiddenPlayers(Tile tile){
         if(tile == null || world.tiles == null) return;
-        if(clientOnlyTiles.contains(tile.pos())) return;
+        if(clientOnlyTiles.contains(tile.pos()) || isWorldProcessor(tile)) return;
 
         int id = chunkId(tile.x / chunk, tile.y / chunk);
 
@@ -661,7 +685,7 @@ public class ChunkStreamer{
             for(int y = y0; y < y1; y++){
                 for(int x = x0; x < x1; x++){
                     Tile t = world.tile(x, y);
-                    if(t == null) continue;
+                    if(t == null || isWorldProcessor(t)) continue;
 
                     if(t.floor() != presumedFloor){
                         getSeq(tmpFloors, t.floor()).add(t.pos());
@@ -690,7 +714,7 @@ public class ChunkStreamer{
             for(int y = y0; y < y1; y++){
                 for(int x = x0; x < x1; x++){
                     Tile t = world.tile(x, y);
-                    if(t == null || t.build != null || clientOnlyTiles.contains(t.pos())) continue;
+                    if(t == null || t.build != null || isWorldProcessor(t) || clientOnlyTiles.contains(t.pos())) continue;
                     if(t.block() == presumedBlock) continue;
 
                     long key = ((long)t.block().id & 0xffffffffL) | ((long)t.team().id << 32);
@@ -730,7 +754,8 @@ public class ChunkStreamer{
         int sent = 0;
         while(sent < buildsPerTick && job.buildIndex < job.builds.size){
             Building b = job.builds.get(job.buildIndex++);
-            if(b == null || b.tile == null || b.tile.build != b || clientOnlyTiles.contains(b.tile.pos())) continue;
+            if(b == null || b.tile == null || b.tile.build != b) continue;
+            if(clientOnlyTiles.contains(b.tile.pos()) || isWorldProcessor(b)) continue;
 
             boolean ftStation = isFastTravelStation(b.block);
 
@@ -782,7 +807,7 @@ public class ChunkStreamer{
             for(int y = y0; y < y1; y++){
                 for(int x = x0; x < x1; x++){
                     Tile t = world.tile(x, y);
-                    if(t == null || clientOnlyTiles.contains(t.pos())) continue;
+                    if(t == null || clientOnlyTiles.contains(t.pos()) || isWorldProcessor(t)) continue;
 
                     if(t.build != null && t.build.tile != null){
                         Tile center = t.build.tile;
@@ -810,7 +835,7 @@ public class ChunkStreamer{
         for(int y = y0; y < y1; y++){
             for(int x = x0; x < x1; x++){
                 Tile t = world.tile(x, y);
-                if(t != null && !clientOnlyTiles.contains(t.pos())){
+                if(t != null && !clientOnlyTiles.contains(t.pos()) && !isWorldProcessor(t)){
                     if(t.floor() != hideFloor){
                         tmpAll.add(t.pos());
                     }
@@ -874,7 +899,7 @@ public class ChunkStreamer{
         }
     }
 
-    static void sendSetTile(NetConnection con, Tile tile, Block block, Team team, int rotation){
+    public static void sendSetTile(NetConnection con, Tile tile, Block block, Team team, int rotation){
         if(con == null || !con.isConnected()) return;
         SetTileCallPacket packet = new SetTileCallPacket();
         packet.tile = tile;
@@ -909,7 +934,7 @@ public class ChunkStreamer{
         con.send(packet, true);
     }
 
-    static void sendTileConfig(NetConnection con, Player player, Building build, Object value){
+    public static void sendTileConfig(NetConnection con, Player player, Building build, Object value){
         if(con == null || !con.isConnected() || build == null) return;
         TileConfigCallPacket packet = new TileConfigCallPacket();
         packet.player = player;
@@ -982,6 +1007,15 @@ public class ChunkStreamer{
         con.send(packet, true);
     }
 
+    public static void sendSyncVariable(NetConnection con, Building build, int variableId, Object value){
+        if(con == null || !con.isConnected() || build == null) return;
+        SyncVariableCallPacket packet = new SyncVariableCallPacket();
+        packet.building = build;
+        packet.variable = variableId;
+        packet.value = value;
+        con.send(packet, true);
+    }
+
     static int chunksX(){
         return (world.width() + chunk - 1) / chunk;
     }
@@ -1028,7 +1062,7 @@ public class ChunkStreamer{
                 }
 
                 //client-only state (e.g. the fake core) was wiped by the resend
-                if(worldResent != null) worldResent.get(player);
+                notifyWorldResent(player);
             });
 
             Log.info("[ChunkStreamer] sync command overridden.");

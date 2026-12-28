@@ -10,8 +10,10 @@ import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Nullable;
+import arc.util.Time;
 import zombiemode.core.BuildSystem;
 import zombiemode.core.BuildSystem.DestroyedCoreSite;
+import zombiemode.core.ChunkStreamer;
 import zombiemode.items.ShopConfigIO.Catalog;
 import zombiemode.items.ShopItemDef.AttachMode;
 import zombiemode.items.ShopItemDef.HaloAnchor;
@@ -146,12 +148,19 @@ public final class WorldItemLogicManager {
         }
 
         Events.on(WorldLoadEvent.class, e -> resetForNewWorld());
+        ChunkStreamer.addWorldResentListener(this::syncAllProcessorsToPlayer);
         Events.on(mindustry.game.EventType.PlayerConnect.class,e->{
             if(e.player!=null&&obtainSlot(e.player.uuid())==null&&e.player.con!=null)
                 e.player.con.kick("Server visual processor capacity reached (250). Try again when a slot is free.");
         });
         Events.on(mindustry.game.EventType.PlayerConnectionConfirmed.class,e->{
-            if(e.player!=null&&obtainSlot(e.player.uuid())==null)rejectRig(e.player.uuid(),"Server visual processor capacity reached (250). Try again when a slot is free.");
+            if(e.player==null)return;
+            if(obtainSlot(e.player.uuid())==null){
+                rejectRig(e.player.uuid(),"Server visual processor capacity reached (250). Try again when a slot is free.");
+                return;
+            }
+            Player joined=e.player;
+            Time.run(1f, () -> syncAllProcessorsToPlayer(joined));
         });
         // Disconnected owners retain their live units and visual rigs.
     }
@@ -511,6 +520,64 @@ public final class WorldItemLogicManager {
             return lb;
         }
         return null;
+    }
+
+    /**
+     * Pushes all active managed worldProcessors (tile + mlog code + bound hostUnit) directly
+     * to a joining or /sync'd player so their client runs item visuals locally right away.
+     */
+    public void syncAllProcessorsToPlayer(@Nullable Player player) {
+        if (player == null || player.con == null || !player.con.isConnected() || world == null) return;
+        if (Vars.net == null || !Vars.net.server()) return;
+
+        mindustry.net.NetConnection con = player.con;
+        Seq<LogicBuild> toSync = new Seq<>();
+        Seq<byte[]> codes = new Seq<>();
+        for (int i = 0; i < allSlots.size; i++) {
+            ProcessorSlot slot = allSlots.get(i);
+            if (slot.ownerKey == null || slot.lastMlogCode == null || slot.lastMlogCode.isEmpty()) continue;
+            LogicBuild procBuild = getExistingProcessor(slot);
+            if (procBuild == null || procBuild.tile == null) continue;
+            toSync.add(procBuild);
+            codes.add(LogicBlock.compress(slot.lastMlogCode, procBuild.relativeConnections()));
+        }
+        if (toSync.isEmpty()) return;
+
+        // 1. Ensure the tile exists on this client first so tileConfig & syncVariable resolve the Building.
+        for (int i = 0; i < toSync.size; i++) {
+            LogicBuild procBuild = toSync.get(i);
+            ChunkStreamer.sendSetTile(con, procBuild.tile, Blocks.worldProcessor, procBuild.team, 0);
+        }
+
+        // 2. Push compressed mlog code (temporarily allow edit on this connection if disabled globally).
+        TechTreeGate techTree = buildSystem != null ? buildSystem.getTechTreeGate() : null;
+        boolean prevAllow = state != null && state.rules != null && state.rules.allowEditWorldProcessors;
+        if (!prevAllow && state != null && state.rules != null) {
+            Rules r = (techTree != null && techTree != TechTreeGate.UNLOCKED)
+                ? techTree.buildPlayerRules(player) : state.rules;
+            r.allowEditWorldProcessors = true;
+            Call.setRules(con, r);
+            if (r == state.rules) r.allowEditWorldProcessors = false;
+        }
+        for (int i = 0; i < toSync.size; i++) {
+            ChunkStreamer.sendTileConfig(con, null, toSync.get(i), codes.get(i));
+        }
+        if (!prevAllow && state != null && state.rules != null) {
+            Rules r = (techTree != null && techTree != TechTreeGate.UNLOCKED)
+                ? techTree.buildPlayerRules(player) : state.rules;
+            r.allowEditWorldProcessors = false;
+            Call.setRules(con, r);
+        }
+
+        // 3. Bind hostUnit on the freshly configured client executors.
+        for (int i = 0; i < toSync.size; i++) {
+            LogicBuild procBuild = toSync.get(i);
+            if (procBuild.executor == null) continue;
+            LVar hostVar = procBuild.executor.optionalVar("hostUnit");
+            if (hostVar != null && !hostVar.constant && hostVar.isobj && hostVar.objval != null) {
+                ChunkStreamer.sendSyncVariable(con, procBuild, hostVar.id, hostVar.objval);
+            }
+        }
     }
 
     /**

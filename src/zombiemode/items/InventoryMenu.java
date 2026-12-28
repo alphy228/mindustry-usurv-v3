@@ -20,6 +20,7 @@ public final class InventoryMenu {
         long token;
         String context="",confirmId="",confirmSnapshot="",message="";
     }
+    private static volatile InventoryMenu instance;
     private final ObjectMap<String,Session> sessions=new ObjectMap<>();
     private final PlayerItemSystem items;
     private final PlayerInventoryDrawer drawer;
@@ -28,12 +29,20 @@ public final class InventoryMenu {
     public InventoryMenu(PlayerItemSystem items){
         this.items=items;drawer=new PlayerInventoryDrawer(items);
         menu=Menus.registerMenuBuilder(this::handleResult);
+        instance=this;
         Events.on(PlayerLeave.class,e->{if(e.player!=null)sessions.remove(e.player.uuid());});
         Events.on(WorldLoadEvent.class,e->sessions.clear());
     }
-    public void registerCommands(CommandHandler handler){
+    /** Safe to call from {@code registerClientCommands} before {@code init()} runs. */
+    public static void registerCommandsStatic(CommandHandler handler){
         for(String command:new String[]{"i","inv","inventory"})
-            handler.<Player>register(command,"Open your equipment and carry inventory.",(args,player)->open(player));
+            handler.<Player>register(command,"Open your equipment and carry inventory.",(args,player)->{
+                InventoryMenu m=instance;
+                if(m!=null)m.open(player);
+            });
+    }
+    public void registerCommands(CommandHandler handler){
+        registerCommandsStatic(handler);
     }
     public void open(Player player){sessions.put(player.uuid(),new Session());show(player);}
     private void show(Player player){

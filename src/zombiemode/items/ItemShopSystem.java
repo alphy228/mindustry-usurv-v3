@@ -55,6 +55,8 @@ public class ItemShopSystem {
     private static final Color COL_BAZAAR = Color.valueOf("7fe6ff99");
     private static final Color COL_CURSED = Color.valueOf("ff4b6e99");
 
+    private static volatile @Nullable ItemShopSystem instance;
+
     private final PlayerItemSystem itemSystem;
     private final BuildSystem buildSystem;
     private final PlayerUnitSystem playerUnitSystem;
@@ -80,6 +82,7 @@ public class ItemShopSystem {
         this.playerUnitSystem = playerUnitSystem;
         this.techTree = buildSystem.getTechTreeGate();
         this.shopMenu = new ItemShopMenu(itemSystem, buildSystem);
+        instance = this;
     }
 
     public ItemShopMenu getShopMenu() {
@@ -99,12 +102,21 @@ public class ItemShopSystem {
         Events.run(Trigger.update, this::updateCircleMarkers);
     }
 
-    public void registerServerCommands(CommandHandler handler) {
+    /**
+     * Safe to call from {@code registerServerCommands} before {@code init()} runs
+     * (mirrors {@code StormSystem.registerServerCommands}).
+     */
+    public static void registerServerCommandsStatic(CommandHandler handler) {
         handler.register(
             "openmenu",
             "<player> [workbench|bazaar|altar|faction|tech]",
             "Force-open an Item Shop, Faction, or Tech Tree menu for an online player.",
             args -> {
+                ItemShopSystem sys = instance;
+                if (sys == null) {
+                    Log.warn("[ZombiePlugin] ItemShopSystem is not initialized yet.");
+                    return;
+                }
                 String query = args[0];
                 String menuKey = args.length > 1 ? args[1].trim().toLowerCase(Locale.ROOT) : "workbench";
 
@@ -114,7 +126,7 @@ public class ItemShopSystem {
                     return;
                 }
 
-                if (forceOpenMenuForPlayer(target, menuKey)) {
+                if (sys.forceOpenMenuForPlayer(target, menuKey)) {
                     Log.info("[ZombiePlugin] Force-opened menu '@' for player '@'.", menuKey, target.plainName());
                 } else {
                     Log.warn(
@@ -129,22 +141,47 @@ public class ItemShopSystem {
             "wipedata",
             "<player>",
             "Wipes all in-memory items, skins, and live item state for an online player.",
-            args -> wipePlayerData(args[0])
+            args -> {
+                ItemShopSystem sys = instance;
+                if (sys == null) {
+                    Log.warn("[ZombiePlugin] ItemShopSystem is not initialized yet.");
+                    return;
+                }
+                sys.wipePlayerData(args[0]);
+            }
         );
 
         handler.register(
             "infitems",
             "<player>",
             "Places an overfilled 'infinite items' container (2147483647 of every item) near a player.",
-            args -> placeInfiniteItemsNear(args[0])
+            args -> {
+                ItemShopSystem sys = instance;
+                if (sys == null) {
+                    Log.warn("[ZombiePlugin] ItemShopSystem is not initialized yet.");
+                    return;
+                }
+                sys.placeInfiniteItemsNear(args[0]);
+            }
         );
 
         handler.register(
             "infiniteitems",
             "<player>",
             "Alias for infitems: places an overfilled container (2147483647 of every item) near a player.",
-            args -> placeInfiniteItemsNear(args[0])
+            args -> {
+                ItemShopSystem sys = instance;
+                if (sys == null) {
+                    Log.warn("[ZombiePlugin] ItemShopSystem is not initialized yet.");
+                    return;
+                }
+                sys.placeInfiniteItemsNear(args[0]);
+            }
         );
+    }
+
+    public void registerServerCommands(CommandHandler handler) {
+        registerServerCommandsStatic(handler);
     }
 
     public boolean wipePlayerData(String query) {
