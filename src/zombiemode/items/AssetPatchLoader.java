@@ -43,8 +43,9 @@ public final class AssetPatchLoader {
     }
 
     public void reloadGeneratedAssets() {
-        registerFallbackDataPatchHook();
-        reloadServerControlDataAssets();
+        if (!reloadServerControlDataAssets()) {
+            registerFallbackDataPatchHook();
+        }
     }
 
     private Seq<ContentAsset> readContentAssets() {

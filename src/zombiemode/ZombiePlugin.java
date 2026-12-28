@@ -177,6 +177,7 @@ public class ZombiePlugin extends Plugin{
             logic.reset();
             world.loadMap(map, map.applyRules(mode));
             state.rules = map.applyRules(mode);
+            state.rules.canGameOver = false;
             logic.play();
             netServer.openServer();
 

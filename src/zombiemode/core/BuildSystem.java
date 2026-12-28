@@ -83,6 +83,10 @@ public class BuildSystem{
             states.clear();
             lastUsedFx.clear();
             destroyedCoreSites.clear();
+            // Coreless mode: prevent vanilla Logic.checkGameOver from ending the match immediately.
+            if(state != null && state.rules != null){
+                state.rules.canGameOver = false;
+            }
             //give the world a moment to finish initialising before editing it
             Timer.schedule(this::setupWorld, 1f);
         });
@@ -132,6 +136,7 @@ public class BuildSystem{
         //is exactly what lets the driver below take over. debug mode keeps freebuild.
         state.rules.infiniteResources = Core.settings.getBool(ZombiePlugin.debugKey, false);
         state.rules.buildSpeedMultiplier = 1f;
+        state.rules.canGameOver = false;
         Call.setRules(state.rules);
     }
 
