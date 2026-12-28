@@ -110,6 +110,12 @@ public class PlayerUnitSystem{
      */
     final ObjectSet<String> activeJoinMenus = new ObjectSet<>();
 
+    /** uuid -> painted unit type internal name (in-memory only, cleared on WorldLoadEvent). */
+    final ObjectMap<String, String> paintedUnitTypes = new ObjectMap<>();
+
+    /** uuid -> last seen Player object (in-memory only, keeps item rigs running for offline units). */
+    final ObjectMap<String, Player> trackedPlayers = new ObjectMap<>();
+
     /** uuid -> millis at which /respawn unlocks (set on unit death). */
     final ObjectMap<String, Long> respawnAt = new ObjectMap<>();
 
@@ -143,6 +149,8 @@ public class PlayerUnitSystem{
             owned.clear();
             holders.clear();
             fastTravelPayloads.clear();
+            paintedUnitTypes.clear();
+            trackedPlayers.clear();
             respawnAt.clear();
             lastRespawnOffer.clear();
             lastExitOffer.clear();
@@ -155,6 +163,7 @@ public class PlayerUnitSystem{
             if(e.player == null || e.player.con == null) return;
 
             String uuid = e.player.uuid();
+            trackedPlayers.put(uuid, e.player);
 
             boolean firstConnection = !e.player.con.hasConnected;
 
@@ -647,6 +656,7 @@ public class PlayerUnitSystem{
         Units.notifyUnitSpawn(unit);
 
         owned.put(uuid, unit);
+        if(player != null) trackedPlayers.put(uuid, player);
         fastTravelPayloads.remove(uuid);
         fastTravelBoarding.remove(uuid);
         respawnAt.remove(uuid);
@@ -1225,6 +1235,7 @@ public class PlayerUnitSystem{
     }
 
     void exit(Player player){
+        if(zombiemode.items.ColouringSystem.exit(player)) return;
         String uuid = player.uuid();
         Unit unit = owned.get(uuid);
 
@@ -1611,6 +1622,41 @@ public class PlayerUnitSystem{
         return Groups.player.find(
             player -> uuid.equals(player.uuid())
         );
+    }
+
+    /** In-memory only: tracks a player's painted unit type for the current match (reset on WorldLoadEvent). */
+    public void persistColour(@Nullable Player player, @Nullable Unit unit){
+        if(player == null || unit == null || unit.type == null) return;
+        paintedUnitTypes.put(player.uuid(), unit.type.name);
+    }
+
+    public @Nullable String getPersistedColour(@Nullable Player player){
+        return player == null ? null : paintedUnitTypes.get(player.uuid());
+    }
+
+    public void requestOpenTeamMenu(@Nullable Player player){
+        if(player == null || player.con == null || !player.con.isConnected()) return;
+        showTeamChoice(player);
+    }
+
+    public static Seq<Player> playersWithUnits(){
+        if(instance == null) return new Seq<>();
+        Seq<Player> out = new Seq<>();
+        for(ObjectMap.Entry<String, Player> entry : instance.trackedPlayers){
+            Unit u = instance.owned.get(entry.key);
+            if(u != null && !u.dead()) out.add(entry.value);
+        }
+        return out;
+    }
+
+    public void onPlayerDataWiped(@Nullable Player player){
+        if(player == null) return;
+        String uuid = player.uuid();
+        paintedUnitTypes.remove(uuid);
+        trackedPlayers.remove(uuid);
+        respawnAt.remove(uuid);
+        lastRespawnOffer.remove(uuid);
+        lastExitOffer.remove(uuid);
     }
 
     /**

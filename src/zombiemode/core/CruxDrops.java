@@ -1398,7 +1398,7 @@ public final class CruxDrops{
                 6f
             );
 
-            marker.minimap = false;
+            marker.minimap = -1;
             marker.control(
                 LMarkerControl.drawLayer,
                 Layer.blockOver,

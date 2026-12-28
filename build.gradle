@@ -4,24 +4,8 @@ sourceSets.main.java.srcDirs = ["src"]
 
 repositories{
     mavenCentral()
-
-    ivy{
-        url = 'https://github.com/'
-        patternLayout{ artifact '/[organisation]/[module]/releases/download/[revision]/dependencies.jar' }
-        metadataSources{ artifact() }
-    }
-
-    ivy{
-        url = 'https://github.com/'
-        patternLayout{ artifact '/[organisation]/[module]/releases/[revision]/download/dependencies.jar' }
-        metadataSources{ artifact() }
-    }
-
-    ivy{
-        url = 'https://github.com/'
-        patternLayout{ artifact '/[organisation]/[module]/releases/download/master/[revision].jar' }
-        metadataSources{ artifact() }
-    }
+    maven{ url = 'https://raw.githubusercontent.com/Zelaux/MindustryRepo/master/repository' }
+    maven{ url = 'https://www.jitpack.io' }
 }
 
 java{
@@ -29,14 +13,19 @@ java{
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+tasks.withType(JavaCompile).configureEach{
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
 ext{
-    mindustryVersion = "v159"
+    mindustryVersion = "v160.7"
 }
 
 dependencies{
-    compileOnly mindustryVersion == "be"
-        ? "Anuken:MindustryBuilds:latest"
-        : "Anuken:Mindustry:$mindustryVersion"
+    compileOnly "com.github.Anuken.Arc:arc-core:$mindustryVersion"
+    compileOnly "com.github.Anuken.Mindustry:core:$mindustryVersion"
+    compileOnly "com.github.Anuken.Mindustry:server:$mindustryVersion"
 
     // bundled into the plugin jar so the -javaagent premain can load it
     implementation "org.javassist:javassist:3.30.2-GA"

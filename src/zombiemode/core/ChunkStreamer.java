@@ -6,6 +6,9 @@ import arc.func.Cons;
 import arc.*;
 import arc.struct.*;
 import arc.util.*;
+import arc.util.io.*;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.game.EventType.*;
@@ -32,6 +35,11 @@ public class ChunkStreamer{
 
     static final float scanInterval = 3f;
     static final int buildsPerTick = 100; // Reduced from 69420 to prevent network bandwidth spikes
+
+    /** Target batch payload size (matches NetServer.maxSnapshotSize). */
+    static final int maxSnapshotBatchBytes = 800;
+    /** Hard cap per BlockSnapshotCallPacket (safely below ArcNet's 16384-byte client read buffer). */
+    static final int maxSnapshotPacketBytes = 15000;
 
     static final int panicSteps = 8;
     static final int urgentSteps = 4;
@@ -106,6 +114,13 @@ public class ChunkStreamer{
     static final IntSeq tmpErase = new IntSeq();
     static final IntSeq tmpAll = new IntSeq(chunk * chunk);
     static final LongSeq tmpKeys = new LongSeq();
+
+    // Reusable buffers for encoding reliable BlockSnapshotCallPackets
+    static final ReusableByteOutStream tmpEntryStream = new ReusableByteOutStream(256);
+    static final DataOutputStream tmpEntryOut = new DataOutputStream(tmpEntryStream);
+    static final Writes tmpEntryWrites = new Writes(tmpEntryOut);
+    static final ReusableByteOutStream tmpBatchStream = new ReusableByteOutStream(maxSnapshotBatchBytes + 128);
+    static short tmpBatchCount = 0;
 
     /** Reusable list of currently alive fast travel carrier units. */
     final Seq<Unit> tmpFastTravelUnits = new Seq<>(false);
@@ -261,6 +276,7 @@ public class ChunkStreamer{
 
         int id = chunkId(b.tile.x / chunk, b.tile.y / chunk);
         boolean ftStation = isFastTravelStation(b.block);
+        byte[] snapshot = ftStation ? null : encodeBlockSnapshot(b);
 
         for(ObjectMap.Entry<Player, ViewState> e : instance.states){
             Player p = e.key;
@@ -268,16 +284,26 @@ public class ChunkStreamer{
 
             sendSetTile(p.con, b.tile, b.block, ftStation ? p.team() : b.team, b.rotation);
 
-            Object config = b.config();
-            if(b.block.configurable && config != null) sendTileConfig(p.con, null, b, config);
+            if(ftStation){
+                Object config = b.config();
+                if(b.block.configurable && config != null) sendTileConfig(p.con, null, b, config);
 
-            if(ftStation && b.items != null){
-                sendSetItem(
-                    p.con,
-                    b,
-                    Items.coal,
-                    Math.min(FastTravelSystem.COAL_COST, b.items.get(Items.coal))
-                );
+                if(b.items != null){
+                    sendSetItem(
+                        p.con,
+                        b,
+                        Items.coal,
+                        Math.min(FastTravelSystem.COAL_COST, b.items.get(Items.coal))
+                    );
+                }
+            }else{
+                if(snapshot != null){
+                    sendBlockSnapshot(p.con, (short)1, snapshot);
+                }
+                if(snapshot == null || isPowerNode(b)){
+                    Object config = b.config();
+                    if(b.block.configurable && config != null) sendTileConfig(p.con, null, b, config);
+                }
             }
         }
     }
@@ -698,6 +724,9 @@ public class ChunkStreamer{
             }
         }
 
+        tmpBatchStream.reset();
+        tmpBatchCount = 0;
+
         int sent = 0;
         while(sent < buildsPerTick && job.buildIndex < job.builds.size){
             Building b = job.builds.get(job.buildIndex++);
@@ -707,21 +736,29 @@ public class ChunkStreamer{
 
             sendSetTile(con, b.tile, b.block, ftStation ? player.team() : b.team, b.rotation);
 
-            Object config = b.config();
-            if(b.block.configurable && config != null){
-                sendTileConfig(con, null, b, config);
-            }
+            if(ftStation){
+                Object config = b.config();
+                if(b.block.configurable && config != null){
+                    sendTileConfig(con, null, b, config);
+                }
 
-            if(ftStation && b.items != null){
-                sendSetItem(
-                    con,
-                    b,
-                    Items.coal,
-                    Math.min(FastTravelSystem.COAL_COST, b.items.get(Items.coal))
-                );
+                if(b.items != null){
+                    sendSetItem(
+                        con,
+                        b,
+                        Items.coal,
+                        Math.min(FastTravelSystem.COAL_COST, b.items.get(Items.coal))
+                    );
+                }
+            }else if(!appendBlockSnapshot(con, b)){
+                Object config = b.config();
+                if(b.block.configurable && config != null){
+                    sendTileConfig(con, null, b, config);
+                }
             }
             sent++;
         }
+        flushBlockSnapshots(con);
         if(job.buildIndex < job.builds.size) return false;
 
         resendPowerNodeConfigs(player, st, job, con);
@@ -878,6 +915,70 @@ public class ChunkStreamer{
         packet.player = player;
         packet.build = build;
         packet.value = value;
+        con.send(packet, true);
+    }
+
+    static boolean writeSnapshotEntry(Building build){
+        if(build == null || build.tile == null || build.block == null) return false;
+        tmpEntryStream.reset();
+        try{
+            tmpEntryOut.writeInt(build.pos());
+            tmpEntryOut.writeShort(build.block.id);
+            build.writeSync(tmpEntryWrites);
+            tmpEntryOut.flush();
+        }catch(Throwable t){
+            tmpEntryStream.reset();
+            Log.warn("[ChunkStreamer] failed to serialize @ at @,@: @",
+                build.block.name, build.tile.x, build.tile.y, t.getMessage());
+            return false;
+        }
+        if(tmpEntryStream.size() > maxSnapshotPacketBytes){
+            Log.warn("[ChunkStreamer] snapshot for @ at @,@ exceeded @ bytes (@); falling back to config.",
+                build.block.name, build.tile.x, build.tile.y, maxSnapshotPacketBytes, tmpEntryStream.size());
+            tmpEntryStream.reset();
+            return false;
+        }
+        return true;
+    }
+
+    static byte[] encodeBlockSnapshot(Building build){
+        return writeSnapshotEntry(build) ? tmpEntryStream.toByteArray() : null;
+    }
+
+    static boolean appendBlockSnapshot(NetConnection con, Building build){
+        if(con == null || !con.isConnected()) return false;
+        if(!writeSnapshotEntry(build)) return false;
+
+        int entrySize = tmpEntryStream.size();
+        if(tmpBatchCount > 0 && (tmpBatchStream.size() + entrySize > maxSnapshotBatchBytes || tmpBatchCount >= Short.MAX_VALUE)){
+            flushBlockSnapshots(con);
+        }
+
+        try{
+            tmpEntryStream.writeTo(tmpBatchStream);
+            tmpBatchCount++;
+            return true;
+        }catch(IOException e){
+            Log.warn("[ChunkStreamer] failed to buffer snapshot for @ at @,@: @",
+                build.block.name, build.tile.x, build.tile.y, e.getMessage());
+            return false;
+        }
+    }
+
+    static void flushBlockSnapshots(NetConnection con){
+        if(tmpBatchCount == 0) return;
+        byte[] data = tmpBatchStream.toByteArray();
+        short count = tmpBatchCount;
+        tmpBatchStream.reset();
+        tmpBatchCount = 0;
+        sendBlockSnapshot(con, count, data);
+    }
+
+    static void sendBlockSnapshot(NetConnection con, short amount, byte[] data){
+        if(con == null || !con.isConnected() || amount <= 0 || data == null || data.length == 0) return;
+        BlockSnapshotCallPacket packet = new BlockSnapshotCallPacket();
+        packet.amount = amount;
+        packet.data = data;
         con.send(packet, true);
     }
 

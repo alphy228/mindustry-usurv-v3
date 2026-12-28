@@ -633,8 +633,8 @@ public class StormSystem{
         );
 
         text.fontSize = 8f;
-        text.world = false;
-        text.minimap = true;
+        text.world = -1;
+        text.minimap = 1;
 
         Call.createMarker(centerMarkerId, text);
     }
@@ -647,8 +647,8 @@ public class StormSystem{
         shape.fill = false;
         shape.outline = false;
         shape.color = stormColor;
-        shape.world = true;
-        shape.minimap = true;
+        shape.world = 1;
+        shape.minimap = 1;
 
         shape.control(LMarkerControl.drawLayer, Layer.effect, Double.NaN, Double.NaN);
 

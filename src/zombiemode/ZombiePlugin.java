@@ -22,7 +22,9 @@ import mindustry.net.Packets;
 import mindustry.server.ServerControl;
 import mindustry.world.blocks.storage.*;
 
+import arc.files.Fi;
 import zombiemode.core.*;
+import zombiemode.items.*;
 import zombiemode.patches.*;
 import zombiemode.ai.*;
 import zombiemode.ui.*;
@@ -38,6 +40,13 @@ public class ZombiePlugin extends Plugin{
     PlayerUnitSystem playerUnits;
     TeamSystem teams;
     StormSystem storm;
+    BuildSystem buildSystem;
+    EquipmentStore equipmentStore;
+    AssetPatchLoader assetPatchLoader;
+    PlayerItemSystem itemSystem;
+    InventoryMenu inventoryMenu;
+    ItemShopSystem itemShopSystem;
+    ColouringSystem colouringSystem;
 
     public Crux crux;
     public Hud hud;
@@ -60,7 +69,8 @@ public class ZombiePlugin extends Plugin{
         hud = new Hud(crux);
         crux.start();
         hud.start();
-        new BuildSystem().start();
+        buildSystem = new BuildSystem();
+        buildSystem.start();
         new Noise().start();
         PatchInstaller.register();
         new FastTravelSystem().start();
@@ -71,6 +81,27 @@ public class ZombiePlugin extends Plugin{
 
         playerUnits = new PlayerUnitSystem(crux,teams);
         playerUnits.start();
+
+        Fi configBaseDir = Vars.dataDirectory != null ? Vars.dataDirectory : new Fi("config");
+        Fi alphyDir = configBaseDir.child("alphystuff");
+        try{
+            new ColouringAssets(configBaseDir).generate();
+        }catch(Throwable ex){
+            Log.err("[ZombiePlugin] ColouringAssets generation failed; continuing without newly generated colouring assets.", ex);
+        }
+        assetPatchLoader = new AssetPatchLoader(configBaseDir);
+        assetPatchLoader.reloadGeneratedAssets();
+        UiSpriteSync.init(configBaseDir);
+
+        equipmentStore = new EquipmentStore();
+        itemSystem = new PlayerItemSystem(alphyDir, equipmentStore, buildSystem);
+        itemSystem.start();
+        new FlyingTerrainGuard(itemSystem.getWorldLogicManager()).start();
+        inventoryMenu = new InventoryMenu(itemSystem);
+        itemShopSystem = new ItemShopSystem(itemSystem, buildSystem, playerUnits);
+        itemShopSystem.start();
+        colouringSystem = new ColouringSystem(configBaseDir, itemSystem, playerUnits);
+        colouringSystem.start();
 
         storm = new StormSystem(playerUnits, crux);
         storm.start();
@@ -160,6 +191,7 @@ public class ZombiePlugin extends Plugin{
 
         // *** STATIC call — no instance needed at registration time ***
         StormSystem.registerServerCommands(handler);
+        if(itemShopSystem != null) itemShopSystem.registerServerCommands(handler);
 
         handler.register("langreload", "Re-scan the locale folder.", args -> Lang.reload());
 
@@ -240,6 +272,7 @@ public class ZombiePlugin extends Plugin{
     public void registerClientCommands(CommandHandler handler){
         playerUnits.registerCommands(handler);
         teams.registerCommands(handler);
+        if(inventoryMenu != null) inventoryMenu.registerCommands(handler);
 
         handler.<Player>register("reply", "<text...>", "A simple ping command that echoes a player's text.", (args, player) -> {
             player.sendMessage("You said: [accent] " + args[0]);

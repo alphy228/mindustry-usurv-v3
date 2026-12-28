@@ -46,8 +46,17 @@ public class BuildSystem{
     /** containers/vaults we treat as valid personal item sources. */
     static boolean isStore(Block b){
         return b == Blocks.container || b == Blocks.vault
-            || b == Blocks.reinforcedContainer || b == Blocks.reinforcedVault;
+            || b == Blocks.reinforcedContainer || b == Blocks.reinforcedVault
+            || (b != null && "dp-copper-container".equals(b.name));
     }
+
+    public static final class DestroyedCoreSite{
+        public final int x, y;
+        public DestroyedCoreSite(int x, int y){ this.x = x; this.y = y; }
+    }
+
+    private final Seq<DestroyedCoreSite> destroyedCoreSites = new Seq<>();
+    private volatile zombiemode.items.TechTreeGate techTreeGate = zombiemode.items.TechTreeGate.UNLOCKED;
 
     static class PlayerState{
         float buildCounter;
@@ -73,6 +82,7 @@ public class BuildSystem{
         Events.on(WorldLoadEvent.class, e -> {
             states.clear();
             lastUsedFx.clear();
+            destroyedCoreSites.clear();
             //give the world a moment to finish initialising before editing it
             Timer.schedule(this::setupWorld, 1f);
         });
@@ -104,7 +114,10 @@ public class BuildSystem{
         for(Building b : Groups.build){
             if(b instanceof CoreBuild) stale.add(b.tile);
         }
-        stale.each(t -> t.setNet(Blocks.air));
+        stale.each(t -> {
+            destroyedCoreSites.add(new DestroyedCoreSite(t.x, t.y));
+            t.setNet(Blocks.air);
+        });
 
         //reserve the corner so ChunkStreamer never sends anything that would
         //overwrite the client-only cores
@@ -402,7 +415,8 @@ public class BuildSystem{
     }
 
     static void add(Res res, Item item, int amount){
-        res.available.put(item, res.available.get(item, 0) + amount);
+        long sum = (long)res.available.get(item, 0) + amount;
+        res.available.put(item, sum >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int)Math.max(0L, sum));
     }
 
     // ------------------------------------------------------------------ client core
@@ -445,9 +459,164 @@ public class BuildSystem{
         con.send(packet, true);
     }
 
+    // ------------------------------------------------------------------ public resource API (for Item Shop / Crafting / World Items)
+
+    public Seq<DestroyedCoreSite> getDestroyedCoreSites(){
+        return destroyedCoreSites;
+    }
+
+    public zombiemode.items.TechTreeGate getTechTreeGate(){
+        return techTreeGate;
+    }
+
+    public void setTechTreeGate(@Nullable zombiemode.items.TechTreeGate gate){
+        this.techTreeGate = gate != null ? gate : zombiemode.items.TechTreeGate.UNLOCKED;
+    }
+
+    public void syncClientCoreNow(@Nullable Player player){
+        if(player == null || player.con == null || !player.con.isConnected()) return;
+        pushItems(player, gather(player));
+    }
+
+    public int getAvailableAmount(@Nullable Player player, @Nullable Item item){
+        if(player == null || item == null) return 0;
+        return gather(player).available.get(item, 0);
+    }
+
+    public ObjectIntMap<Item> getAvailableSnapshot(@Nullable Player player){
+        ObjectIntMap<Item> out = new ObjectIntMap<>();
+        if(player == null) return out;
+        Res res = gather(player);
+        for(ObjectIntMap.Entry<Item> e : res.available){
+            if(e.value > 0) out.put(e.key, e.value);
+        }
+        return out;
+    }
+
+    public int takeItems(@Nullable Player player, @Nullable Item item, int maxAmount){
+        if(player == null || item == null || maxAmount <= 0) return 0;
+        Res res = gather(player);
+        int avail = res.available.get(item, 0);
+        int toTake = Math.min(avail, maxAmount);
+        if(toTake <= 0) return 0;
+        res.take(item, toTake);
+        syncClientCoreNow(player);
+        return toTake;
+    }
+
+    public int giveItems(@Nullable Player player, @Nullable Item item, int amount){
+        if(player == null || item == null || amount <= 0) return 0;
+        Res res = gather(player);
+        int rem = amount;
+
+        // Stores first (matches DPCA's BuildSystem.giveItems contract), then carried stack.
+        for(int i = 0; i < res.stores.size && rem > 0; i++){
+            Building b = res.stores.get(i);
+            if(b.items == null) continue;
+            int space = b.block.itemCapacity - b.items.get(item);
+            if(space <= 0) continue;
+            int t = Math.min(rem, space);
+            b.items.add(item, t);
+            rem -= t;
+            markUsed(b);
+            Call.setItem(b, item, b.items.get(item));
+        }
+
+        if(rem > 0 && res.unit != null && res.unit.stack != null
+            && (res.unit.stack.amount == 0 || res.unit.stack.item == item)){
+            int t = Math.min(rem, res.unit.itemCapacity() - res.unit.stack.amount);
+            if(t > 0){
+                res.unit.stack.item = item;
+                res.unit.stack.amount += t;
+                rem -= t;
+            }
+        }
+
+        int deposited = amount - rem;
+        if(deposited > 0) syncClientCoreNow(player);
+        return deposited;
+    }
+
+    public @Nullable Building placeInfiniteItemsContainerNear(@Nullable Player player){
+        if(player == null || world == null || world.tiles == null || Blocks.container == null){
+            return null;
+        }
+        Unit unit = PlayerUnitSystem.ownedUnit(player);
+        if(unit == null) unit = player.unit();
+
+        int baseX, baseY;
+        Team team;
+        if(unit != null && !unit.dead()){
+            baseX = unit.tileX();
+            baseY = unit.tileY();
+            team = unit.team;
+        }else{
+            baseX = mindustry.core.World.toTile(player.x);
+            baseY = mindustry.core.World.toTile(player.y);
+            if(baseX <= 0 && baseY <= 0){
+                baseX = world.width() / 2;
+                baseY = world.height() / 2;
+            }
+            team = player.team();
+        }
+        if(team == null || team == Team.derelict) team = Team.sharded;
+
+        Tile chosen = findClear2x2Near(baseX, baseY, true);
+        if(chosen == null) chosen = findClear2x2Near(baseX, baseY, false);
+        if(chosen == null) return null;
+
+        Call.setTile(chosen, Blocks.container, team, 0);
+        Building build = chosen.build;
+        if(build == null || build.items == null) return null;
+
+        for(int i = 0; i < content.items().size; i++){
+            Item item = content.items().get(i);
+            if(item.isHidden()) continue;
+            build.items.set(item, Integer.MAX_VALUE);
+            Call.setItem(build, item, Integer.MAX_VALUE);
+        }
+        clampItemModuleTotal(build.items, Integer.MAX_VALUE);
+        syncClientCoreNow(player);
+        return build;
+    }
+
+    private @Nullable Tile findClear2x2Near(int cx, int cy, boolean checkFloor){
+        for(int rad = 2; rad <= 10; rad++){
+            for(int dy = -rad; dy <= rad; dy++){
+                for(int dx = -rad; dx <= rad; dx++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != rad) continue;
+                    int x = cx + dx, y = cy + dy;
+                    if(x < 1 || y < 1 || x >= world.width() - 1 || y >= world.height() - 1) continue;
+                    if(inReserved(x, y)) continue;
+                    Tile t = world.tile(x, y);
+                    if(t == null) continue;
+                    boolean ok = true;
+                    for(int oy = 0; oy < 2 && ok; oy++){
+                        for(int ox = 0; ox < 2 && ok; ox++){
+                            Tile sub = world.tile(x + ox, y + oy);
+                            if(sub == null || sub.block() != Blocks.air || sub.build != null || inReserved(sub.x, sub.y)) ok = false;
+                            else if(checkFloor && sub.solid()) ok = false;
+                        }
+                    }
+                    if(ok) return t;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void clampItemModuleTotal(ItemModule module, int total){
+        try{
+            java.lang.reflect.Field f = ItemModule.class.getDeclaredField("total");
+            f.setAccessible(true);
+            f.setInt(module, total);
+        }catch(Throwable ignored){
+        }
+    }
+
     // ------------------------------------------------------------------ misc
 
-    static boolean inReserved(int x, int y){
+    public static boolean inReserved(int x, int y){
         return x >= coreX - reservedRad && x <= coreX + reservedRad
             && y >= coreY - reservedRad && y <= coreY + reservedRad;
     }

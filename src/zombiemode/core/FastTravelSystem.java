@@ -340,8 +340,8 @@ public class FastTravelSystem{
         marker.color.set(routeTeam.color);
 
         // minimap only, never in the world
-        marker.world = false;
-        marker.minimap = true;
+        marker.world = -1;
+        marker.minimap = 1;
 
         return marker;
     }
@@ -458,8 +458,8 @@ public class FastTravelSystem{
 
         MapObjectives.TextMarker marker = new MapObjectives.TextMarker(text, x, y);
         marker.fontSize = 1f;
-        marker.world = true;
-        marker.minimap = false;
+        marker.world = 1;
+        marker.minimap = -1;
 
         // same id -> client replaces the existing marker in place
         Call.createMarker(p.con, travel.travelMarkerId, marker);
