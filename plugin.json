@@ -1,7 +1,7 @@
 {
-  "name": "usurvv3",
+  "name": "zombiemode",
   "author": "alphy",
-  "main": "usurvv3.USurvV3Plugin",
+  "main": "zombiemode.USurvV3Plugin",
   "description": "We are so back?!?!?!?!?!?!? now fully ai slop code!?!?!?!!?!!??!??!!",
   "version": "0.0.1",
   "minGameVersion": "160",
